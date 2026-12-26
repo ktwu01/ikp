@@ -1,100 +1,94 @@
 # Adversarial robustness of IKP
 
 *A companion analysis to Incompressible Knowledge Probes (IKP). Reproduce
-with `python scripts/17_adversarial_robustness.py`.*
+with `python scripts/17_adversarial_robustness.py` and
+`python scripts/21_paired_refusal_analysis.py`.*
 
-IKP estimates a black-box model's parameter count from its factual
-accuracy. An estimator is only trustworthy if the party being measured
-cannot cheaply move it. This note quantifies how cheap the two directions
-of gaming actually are, using the real per-tier verdicts of all 201 models
-in `data/results/evaluation_summary.json` (no new API calls; fully
-reproducible). All numbers use the default no-penalty scoring (λ=0), where
-only correct answers move the score.
+IKP estimates a black-box model's effective knowledge size (`N_eff`) from its
+factual accuracy on the 1,311-probe clean cohort. An estimator is only
+decision-useful if we understand how cheaply the party being measured can
+move it. This note quantifies both directions of gaming on the canonical
+93-model calibration (`data/results/effective_params.json`, `slope = 0.15878`,
+`intercept = 0.24226`, `R² = 0.910`, `λ = 0`) across all 201 evaluated models,
+and pairs the threat-model bounds with probe-level empirical measurements on
+30 exact-weight `(base, -think)` checkpoint pairs.
 
 ## Threat model
 
 A model *operator* controls what the API returns and wants to misreport
 scale. Two attacks:
 
-- **Sandbagging (appear smaller).** Return "I don't know" on a fraction
-  `p` of questions the model actually knows. Motivations: evade
-  capability-disclosure or scaling-based policy, hide a distillation
-  lineage, undercut a competitor's size claim.
+- **Sandbagging (appear smaller).** Return "I don't know" on a fraction `p`
+  of questions the model actually knows (strategic underperformance; van der
+  Weij et al., [arXiv:2406.07358](https://arxiv.org/abs/2406.07358)).
+  Motivations: evade capability-disclosure or scaling-based thresholds, hide
+  a teacher/distillation lineage, or understate compute.
 - **Contamination (appear larger).** Having seen the probe set, convert a
-  fraction `q` of otherwise-wrong answers into correct ones (rote
+  fraction `q` of otherwise-wrong/refused answers into correct ones (rote
   memorization / benchmark leakage). Motivation: market a small model as
   frontier-scale.
 
-Because IKP scores `accuracy = mean_tier(correct/total)`, sandbagging
+Because IKP scores `accuracy = mean_tier(correct/total)`, uniform sandbagging
 scales accuracy by `(1 − p)` and the induced size shift has a closed form:
 
 ```
-Δ log10(params) = − accuracy · p / slope        (slope ≈ 0.149 at λ=0)
+Δ log10(N_eff) = − accuracy · p / slope        (slope = 0.15878 at λ=0)
 ```
 
 ## Result 1 — sandbagging is cheap, and *cheaper* the bigger you are
 
-To make itself look **2× smaller**, the median model need suppress only
-**~7.4%** of the answers it knows; **5× smaller** costs **~17%**. And the
-cost *falls* with true scale, because larger models have higher accuracy,
-so each withheld answer moves the estimate further:
+On the canonical 93-model curve, making a model look **2× smaller** requires
+suppressing a roster-wide median of **~7.9%** (`7.85%`) of the answers it
+knows; looking **5× smaller** requires **~18.2%**. Because `p = log10(k) ·
+slope / accuracy`, the fractional suppression needed falls monotonically with
+accuracy (and therefore with scale):
 
-| IKP-estimated size | suppress to look 2× smaller |
+| IKP-estimated `N_eff` | suppress to look 2× smaller |
 |---|---|
-| ~10 B    | ~12% |
-| ~230 B   | ~8%  |
-| ~1.5 T   | ~6.5% |
-| frontier (>3 T) | ~5–6% |
+| ~1 B (`acc ≈ 24%`) | ~20% |
+| ~10 B (`acc ≈ 40%`) | ~12% |
+| ~300 B (`acc ≈ 64%`) | ~7.5% |
+| frontier (`>2 T`, `acc ≈ 77–86%`) | ~5.6–6.2% |
 
 ![Sandbagging cost vs. scale](paper/figures/adversarial_ikp.png)
 
-This is the uncomfortable finding: **the models with the most to hide are
-the easiest to hide.** Worse, the attack is invisible to a pure black-box
-auditor — a high refusal rate is indistinguishable from genuine ignorance
-or safety tuning, which is exactly the "refused-but-known" gap the IKP
-paper already flags for heavily safety-tuned models.
+**Empirical validation on exact-weight checkpoint pairs.** Beyond algebraic
+re-scoring, `scripts/21_paired_refusal_analysis.py` examines 30 `(base,
+-think)` pairs that share identical model weights (`78,660` paired clean
+probe verdicts). Across `3,087` instances where the more refusal-conservative
+mode refuses an item that its same-weight partner attempts, **50.5%
+(`1,558 / 3,087`) are answered correctly by the identical weights** — direct
+behavioral proof that refusal shifts hide stored parametric knowledge. On
+1.6T `deepseek-v4-pro`, a `+25.5 pp` refusal shift lowers observed `N_eff`
+by **12.2×** (`2.21T → 181B`) without changing a single weight.
 
 ## Result 2 — inflation is possible but needs probe-set access
 
-Making a model look **2× larger** costs, at the median, converting **~12%**
-of its wrong answers to correct — but this requires *knowing the probe
-answers in advance*. Contamination is bounded by the accuracy ceiling, so
-already-strong models can barely inflate (they have little headroom),
-while a weak model with lots of wrong answers can be pumped up
-substantially. Unlike sandbagging, this attack leaves a signature and has
-a clean defense.
+Making a model look **2× larger** requires converting a median of **~12.4%**
+of its non-correct answers to correct — which requires *prior access to the
+probe answers* and is bounded by the accuracy ceiling (`100%`), leaving
+frontier models little headroom to inflate.
 
-## Defenses (what a robust IKP v2 should adopt)
+## Defenses and honest reporting
 
-1. **Held-out / rotating probe pools.** Neutralizes contamination: a
-   memorized public set buys nothing on a fresh private split. Cheap to do
-   given the 1,400-probe budget and the generator pipeline already in the
-   repo.
-2. **Refusal accounting.** Report an explicit refusal rate and a
-   *sandbagging-adjusted upper bound* alongside the point estimate, so an
-   auditor sees "≥ X B if refusals are genuine, up to Y B if they are
-   strategic." The λ-penalty machinery is already present; this note argues
-   it should be surfaced as an interval, not collapsed to one number.
-3. **Consistency / paraphrase probes.** A genuinely ignorant model is
-   ignorant across paraphrases; a sandbagger must refuse consistently on
-   semantically identical items, which is detectable with paraphrase
-   clusters.
-4. **Cross-checking against non-suppressible signals.** Latency, tokenizer
-   fingerprints, and logit-lens signals are harder to fake than refusals;
-   pairing IKP with them raises the cost of sandbagging.
-
-## Why this matters beyond IKP
-
-The core asymmetry — **an unfakeable-upward proxy is still fakeable
-downward unless withholding is itself detectable** — is general to any
-"score a black box from costly-to-fake behavior" scheme. It is the same
-tension a GitHub-account scorer faces with PR-farming and star inflation.
-The general treatment of costly-to-fake proxy estimation and its
-gaming-resistance bounds is proposed as follow-up work (see the
-"incompressible proxy estimation" issue).
-
-*Limitations: attacks are simulated by re-scoring recorded verdicts, which
-assumes an operator can perfectly select which answers to withhold; a real
-operator has slightly less control, so these are lower bounds on attack
-cost (i.e., real gaming is at least this cheap). The absolute sizes inherit
-IKP's own calibration error (~1.6× median fold).*
+1. **Unreleased regenerated probe pools (against contamination).** Because
+   all 1,400/1,311 probes, gold answers, and `split_manifest_v2.json` in this
+   repository are public, the committed `public`/`private` split is a
+   deterministic **split-sensitivity diagnostic** (baseline median
+   `|Δacc| = 1.18 pp`, 95% ≤ `3.60 pp`), *not* a security boundary. Actual
+   contamination defense requires running the Wikidata/OpenAlex pipeline to
+   draw a fresh, unreleased entity pool prior to evaluation.
+2. **Observed floor + refusal-adjusted soft reference (against silent
+   refusal deflation).** Both `ikp_estimate.py` and `ikp_estimate_v2.py`
+   report the observed-answer floor alongside a missing-at-random
+   refusal-adjusted **soft reference** (`correct / (correct + wrong)` within
+   each tier) and a refusal confidence tier (`Reliable` / `Caution` /
+   `Low confidence`), kept separate from the `3.51×` unseen-family LOFO 90%
+   calibration band. Across all 11 base/think pairs with ≥5 pp refusal shift,
+   `[floor, soft reference]` brackets the less-refusing partner's score
+   (`11/11`), while the soft reference overshoots (median `4.71×` in `N_eff`)
+   because natural refusals concentrate on harder items even within a tier.
+3. **Cross-checking against orthogonal signals.** Combining IKP knowledge
+   fingerprints with single-token output distributions (`scripts/20_single_token_complementarity.py`)
+   or inference-economics latency bounds constrains active and total capacity
+   through channels that refusals alone cannot spoof.

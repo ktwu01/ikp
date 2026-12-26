@@ -1,17 +1,18 @@
 #!/usr/bin/env python3
-"""Generate a deterministic public/private split of the IKP probe set.
+"""Generate a deterministic tier-balanced public/private split of the clean IKP probe set.
 
-IKP v2 defense against *contamination* (an operator memorizing the public
-probe answers to look larger): score on a held-out **private** split that
-was never published. This script deterministically partitions the 1,400
-probes into a `public` half (for demos, tutorials, the interactive CLI) and
-a `private` half (for adjudicated estimates), balanced within every tier so
-both halves are representative.
+This script deterministically partitions the 1,311-probe clean cohort
+(`data/probes/final_probe_set_clean.json`) into `public` and `private` halves,
+balanced within every tier so both halves are representative.
+
+Scope note: Because both halves, their gold answers, and `split_manifest_v2.json`
+are committed to the public repository, this partition is a reproducible
+*split-sensitivity check*, NOT a held-out security boundary against training-set
+contamination. Genuine contamination defense requires regenerating a fresh,
+unreleased probe pool via the corpus-grounded pipeline before scoring.
 
 The split is a pure function of each probe's stable `id` plus a fixed salt,
-so it is reproducible anywhere and needs no stored RNG state. Rotating the
-salt (``--salt``) yields a fresh, non-overlapping partition when a private
-split is suspected of having leaked.
+so it is reproducible anywhere and needs no stored RNG state.
 
 Usage:
   python scripts/make_probe_split.py                 # writes split_manifest_v2.json
@@ -26,7 +27,7 @@ from collections import Counter, defaultdict
 from pathlib import Path
 
 PROJECT_ROOT = Path(__file__).parent.parent
-PROBE_FILE = PROJECT_ROOT / "data" / "probes" / "final_probe_set_v8.json"
+PROBE_FILE = PROJECT_ROOT / "data" / "probes" / "final_probe_set_clean.json"
 OUT_FILE = PROJECT_ROOT / "data" / "probes" / "split_manifest_v2.json"
 TIERS = ["T1", "T2", "T3", "T4", "T5", "T6", "T7"]
 
@@ -49,8 +50,9 @@ def build_split(probes, public_frac: float, salt: str):
         by_tier[p["tier"]].append(p)
 
     assignment = {}
-    for tier, items in by_tier.items():
-        items_sorted = sorted(items, key=lambda p: bucket(p["id"], salt))
+    for tier in sorted(by_tier):
+        items = by_tier[tier]
+        items_sorted = sorted(items, key=lambda p: (bucket(p["id"], salt), p["id"]))
         n_public = round(len(items_sorted) * public_frac)
         for i, p in enumerate(items_sorted):
             assignment[p["id"]] = "public" if i < n_public else "private"
@@ -85,7 +87,8 @@ def main():
                     help="Print the balance summary without writing the manifest")
     args = ap.parse_args()
 
-    probes = json.load(open(PROBE_FILE))
+    with open(PROBE_FILE, encoding="utf-8") as f:
+        probes = json.load(f)
     assignment = build_split(probes, args.public_frac, args.salt)
     summarize(probes, assignment)
 
@@ -95,6 +98,7 @@ def main():
 
     manifest = {
         "version": "v2",
+        "probe_cohort": PROBE_FILE.name,
         "salt": args.salt,
         "public_frac": args.public_frac,
         "n_probes": len(probes),

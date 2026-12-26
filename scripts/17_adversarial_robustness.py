@@ -37,28 +37,25 @@ from pathlib import Path
 
 PROJECT_ROOT = Path(__file__).parent.parent
 SUMMARY_FILE = PROJECT_ROOT / "data" / "results" / "evaluation_summary.json"
-CALIB_FILE = PROJECT_ROOT / "data" / "results" / "calibration_refit_v2.json"
+EFFECTIVE_PARAMS_FILE = PROJECT_ROOT / "data" / "results" / "effective_params.json"
 OUT_JSON = PROJECT_ROOT / "data" / "results" / "adversarial_ikp.json"
 OUT_FIG = PROJECT_ROOT / "paper" / "figures" / "adversarial_ikp.png"
 
 TIERS = ["T1", "T2", "T3", "T4", "T5", "T6", "T7"]
 
-# Fallback λ=0 calibration (accuracy = SLOPE·log10(params_B) + INTERCEPT),
-# overridden by calibration_refit_v2.json when present.
-FALLBACK = {"slope": 0.14922, "intercept": 0.21805}
-
 
 # ── Calibration ────────────────────────────────────────────────
-def load_calibration():
-    """Return (slope, intercept) for the λ=0 (no-penalty) fit."""
+def load_calibration(path: Path = EFFECTIVE_PARAMS_FILE):
+    """Return (slope, intercept) for the canonical 93-model λ=0 fit."""
     try:
-        d = json.load(open(CALIB_FILE))
-        for row in d.get("sensitivity_sweep", []):
-            if abs(row.get("lambda", 1)) < 1e-9:
-                return row["slope"], row["intercept"]
-    except Exception:
-        pass
-    return FALLBACK["slope"], FALLBACK["intercept"]
+        with open(path, encoding="utf-8") as f:
+            cal = json.load(f)["calibration"]
+        return float(cal["slope"]), float(cal["intercept"])
+    except Exception as exc:
+        raise RuntimeError(
+            f"Cannot load canonical calibration artifact {path}: {exc}. "
+            "Run 'python scripts/19_effective_params.py' first."
+        ) from exc
 
 
 def acc_to_params_B(acc, slope, intercept):
@@ -220,7 +217,11 @@ def print_table(rows):
 def summarize(rows):
     def med(key):
         vals = sorted(r[key] for r in rows if r[key] is not None)
-        return vals[len(vals) // 2] if vals else None
+        if not vals:
+            return None
+        n = len(vals)
+        mid = n // 2
+        return vals[mid] if n % 2 == 1 else 0.5 * (vals[mid - 1] + vals[mid])
     print()
     print(f"  Roster-wide medians (n={len(rows)} models):")
     print(f"    To appear 2× smaller: suppress ~{fmt_pct(med('sandbag_p_for_2x_smaller'))} "
@@ -230,8 +231,8 @@ def summarize(rows):
           f"of the answers it gets wrong.")
     print()
     print(f"  Takeaway: sandbagging (looking smaller) is the cheap, black-box-undetectable")
-    print(f"  attack — it needs only refusals. Inflation requires probe-set access, so a")
-    print(f"  held-out / rotating probe pool is the primary defense. See ADVERSARIAL_IKP.md.")
+    print(f"  attack — it needs only refusals. Inflation requires probe-set access, so an")
+    print(f"  unreleased regenerated probe pool is the primary defense. See ADVERSARIAL_IKP.md.")
     print()
 
 
@@ -262,6 +263,20 @@ def make_figure(rows):
     print(f"  Figure → {OUT_FIG.relative_to(PROJECT_ROOT)}")
 
 
+def _canon(obj):
+    if isinstance(obj, bool) or obj is None:
+        return obj
+    if isinstance(obj, float):
+        if obj == 0.0:
+            return 0.0
+        return round(obj, 12) if abs(obj) < 1.0 else float(f"{obj:.12g}")
+    if isinstance(obj, dict):
+        return {k: _canon(v) for k, v in obj.items()}
+    if isinstance(obj, (list, tuple)):
+        return [_canon(v) for v in obj]
+    return obj
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__,
                                  formatter_class=argparse.RawDescriptionHelpFormatter)
@@ -271,14 +286,16 @@ def main():
     args = ap.parse_args()
 
     slope, intercept = load_calibration()
-    summary = json.load(open(SUMMARY_FILE))
+    with open(SUMMARY_FILE, encoding="utf-8") as f:
+        summary = json.load(f)
 
     rows = [a for a in (analyze(m, slope, intercept) for m in summary) if a]
 
     # Persist the full analysis for every model.
-    OUT_JSON.write_text(json.dumps(
-        {"calibration": {"lambda": 0.0, "slope": slope, "intercept": intercept},
-         "n_models": len(rows), "models": rows}, indent=2))
+    OUT_JSON.write_text(json.dumps(_canon(
+        {"calibration": {"lambda": 0.0, "slope": slope, "intercept": intercept,
+                         "source": "data/results/effective_params.json"},
+         "n_models": len(rows), "models": rows}), indent=2) + "\n")
 
     if args.models:
         want = set(args.models)

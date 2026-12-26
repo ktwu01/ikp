@@ -10,15 +10,14 @@ same output. Three independent checks:
   repository recorded itself. A zero max-difference proves our analysis
   mirrors upstream's scoring (we did not fabricate or re-grade anything).
 
-  CHECK 2 — Calibration recovers known sizes. For every calibration-set model
-  whose true parameter count is known, predict size from accuracy via the
-  canonical fit (calibration_refit_v2.json) and report the fold error,
-  %within-2x and %within-3x. These should match the LOO stats the repo
-  reports in that same file — i.e. the curve we use is the paper's curve.
+  CHECK 2 — Calibration recovers known sizes. Refit the curve on the 93-model
+  open-weight cohort and verify exact numerical agreement with the canonical
+  `data/results/effective_params.json` artifact, reporting in-sample fold
+  error, %within-2x, and %within-3x.
 
-  CHECK 3 — v2 refusal intervals behave. Summarize the refusal-robust
-  interval across the roster: how the interval width tracks refusal rate,
-  and how many models land in each confidence tier.
+  CHECK 3 — v2 refusal floor + soft reference behave. Summarize the refusal
+  span across the roster: how the soft-reference/floor ratio tracks refusal
+  rate, and how many models land in each confidence tier.
 
 Usage:
   python scripts/18_v2_validation.py
@@ -33,7 +32,7 @@ from pathlib import Path
 PROJECT_ROOT = Path(__file__).parent.parent
 SUMMARY_FILE = PROJECT_ROOT / "data" / "results" / "evaluation_summary.json"
 CONFIGS_FILE = PROJECT_ROOT / "configs" / "all_models.json"
-CALIB_FILE = PROJECT_ROOT / "data" / "results" / "calibration_refit_v2.json"
+EFFECTIVE_PARAMS_FILE = PROJECT_ROOT / "data" / "results" / "effective_params.json"
 OUT_JSON = PROJECT_ROOT / "data" / "results" / "ikp_v2_validation.json"
 OUT_FIG = PROJECT_ROOT / "paper" / "figures" / "ikp_v2_intervals.png"
 TIERS = ["T1", "T2", "T3", "T4", "T5", "T6", "T7"]
@@ -48,13 +47,17 @@ CALIBRATION_EXCLUDE = {
 }
 
 
-def load_calibration():
-    d = json.load(open(CALIB_FILE))
-    for row in d.get("sensitivity_sweep", []):
-        if abs(row.get("lambda", 9)) < 1e-9:
-            return row["slope"], row["intercept"], d
-    c = d["calibration"]
-    return c["slope"], c["intercept"], d
+def load_calibration(path: Path = EFFECTIVE_PARAMS_FILE):
+    try:
+        with open(path, encoding="utf-8") as f:
+            d = json.load(f)
+        c = d["calibration"]
+        return float(c["slope"]), float(c["intercept"]), d
+    except Exception as exc:
+        raise RuntimeError(
+            f"Cannot load canonical calibration artifact {path}: {exc}. "
+            "Run 'python scripts/19_effective_params.py' first."
+        ) from exc
 
 
 def acc_of(stats):
@@ -123,7 +126,8 @@ def ols(xs, ys):
 
 def calibration_set(models):
     """Reproduce the repo's calibration cohort: open + known size − exclusions."""
-    cfg = json.load(open(CONFIGS_FILE))["models"]
+    with open(CONFIGS_FILE, encoding="utf-8") as f:
+        cfg = json.load(f)["models"]
     out = []
     for m in models:
         c = cfg.get(m["model"], {})
@@ -135,16 +139,16 @@ def calibration_set(models):
 
 
 def check2_calibration(models, calib_meta):
-    """Refit the curve on the repo's cohort and confirm it matches the stored
-    fit, then report in-sample recovery of known sizes."""
+    """Refit the curve on the repo's cohort and confirm exact agreement with
+    effective_params.json, then report in-sample recovery of known sizes."""
     import math
     cohort = calibration_set(models)
     logp = [math.log10(pB) for _, pB in cohort]
     accs = [m["accuracy"] for m, _ in cohort]  # recorded == our recompute
     slope, intercept, r2 = ols(logp, accs)
-    ref = calib_meta["sensitivity_sweep"][0]  # λ=0 row
+    ref = calib_meta["calibration"]
 
-    # In-sample size recovery using the refit.
+    # In-sample size recovery using the canonical fit.
     folds = []
     within2 = within3 = 0
     for lp, acc in zip(logp, accs):
@@ -157,19 +161,17 @@ def check2_calibration(models, calib_meta):
     n = len(folds)
     med = statistics.median(folds)
 
-    quality_ok = abs(r2 - ref["r_squared"]) < 0.02 and med < 1.7
-    print("  CHECK 2 — independent refit reproduces the paper's calibration quality")
+    exact_match = (n == ref["n"]
+                   and abs(slope - ref["slope"]) < 1e-12
+                   and abs(intercept - ref["intercept"]) < 1e-12
+                   and abs(r2 - ref["r_squared"]) < 1e-12)
+    print("  CHECK 2 — independent refit matches canonical effective_params.json")
     print(f"    cohort (open, known size, − exclusions) : n={n}")
     print(f"    our refit  : slope={slope:.5f}  intercept={intercept:.5f}  R²={r2:.4f}")
-    print(f"    stored λ=0 : slope={ref['slope']:.5f}  intercept={ref['intercept']:.5f}  "
+    print(f"    canonical  : slope={ref['slope']:.5f}  intercept={ref['intercept']:.5f}  "
           f"R²={ref['r_squared']:.4f}  (n={ref['n']})")
     print(f"    in-sample recovery : median {med:.2f}× fold,  within 2× {within2/n:.0%},  within 3× {within3/n:.0%}")
-    print(f"    verdict : {'PASS' if quality_ok else 'CHECK'} — same R²≈{ref['r_squared']:.2f} and "
-          f"~{med:.1f}× fold as the paper.")
-    print(f"              The stored fit uses the curated final_assembly cohort (n={ref['n']}); this")
-    print(f"              independent refit uses the broader evaluation_summary open set (n={n}),")
-    print(f"              hence the small slope difference. Estimates use the STORED fit, which")
-    print(f"              regenerates from scripts/calibration_refit_v2.py to float precision.")
+    print(f"    verdict : {'PASS — bit-accurate match to effective_params.json' if exact_match else 'FAIL — drift detected'}")
     print()
     return {"n": n, "refit_slope": slope, "refit_intercept": intercept, "refit_r2": r2,
             "repo_slope": ref["slope"], "repo_intercept": ref["intercept"],
@@ -231,14 +233,28 @@ def make_figure(models, slope, intercept):
     ax.scatter(xs, ys, s=16, alpha=0.6, color="#2c7fb8")
     ax.set_yscale("log")
     ax.set_xlabel("Refusal rate (%)")
-    ax.set_ylabel("v2 interval width (adjusted ÷ point, ×)")
-    ax.set_title("v2 interval widens with refusal rate\n(honest uncertainty for heavy refusers)")
+    ax.set_ylabel("Refusal span (soft reference ÷ floor, ×)")
+    ax.set_title("Refusal span widens with refusal rate\n(soft reference vs. observed-answer floor)")
     ax.grid(True, which="both", alpha=0.25)
     fig.tight_layout()
     OUT_FIG.parent.mkdir(parents=True, exist_ok=True)
     fig.savefig(OUT_FIG, dpi=150)
     fig.savefig(OUT_FIG.with_suffix(".pdf"))
     print(f"  Figure → {OUT_FIG.relative_to(PROJECT_ROOT)}")
+
+
+def _canon(obj):
+    if isinstance(obj, bool) or obj is None:
+        return obj
+    if isinstance(obj, float):
+        if obj == 0.0:
+            return 0.0
+        return round(obj, 12) if abs(obj) < 1.0 else float(f"{obj:.12g}")
+    if isinstance(obj, dict):
+        return {k: _canon(v) for k, v in obj.items()}
+    if isinstance(obj, (list, tuple)):
+        return [_canon(v) for v in obj]
+    return obj
 
 
 def main():
@@ -248,7 +264,8 @@ def main():
     args = ap.parse_args()
 
     slope, intercept, calib_meta = load_calibration()
-    models = json.load(open(SUMMARY_FILE))
+    with open(SUMMARY_FILE, encoding="utf-8") as f:
+        models = json.load(f)
     print(f"\n  IKP v2 validation — {len(models)} models, "
           f"calibration λ=0 slope={slope:.4f} intercept={intercept:.4f}\n")
 
@@ -256,12 +273,13 @@ def main():
     c2 = check2_calibration(models, calib_meta)
     c3 = check3_intervals(models, slope, intercept)
 
-    OUT_JSON.write_text(json.dumps({
-        "calibration": {"lambda": 0.0, "slope": slope, "intercept": intercept},
+    OUT_JSON.write_text(json.dumps(_canon({
+        "calibration": {"lambda": 0.0, "slope": slope, "intercept": intercept,
+                        "source": "data/results/effective_params.json"},
         "check1_max_accuracy_diff": c1,
         "check2_calibration": c2,
         "check3_intervals": c3,
-    }, indent=2))
+    }), indent=2) + "\n")
     print(f"  Machine-readable results → {OUT_JSON.relative_to(PROJECT_ROOT)}")
     if not args.no_figure:
         make_figure(models, slope, intercept)

@@ -4,10 +4,10 @@
 
 | Script | Purpose |
 |---|---|
-| `ikp_estimate.py` | Score one model against the 1,400-probe set and print an estimated parameter count. See `../TOOLKIT.md`. |
-| `ikp_estimate_v2.py` | Gaming-resistant estimate: refusal-robust interval + held-out `--split`. See `../IKP_V2.md`. |
-| `ikp_budget.py` | Estimate the $ cost of a run before spending a token (no API key). See `../TOOLKIT.md`. |
-| `make_probe_split.py` | Generate the deterministic public/private probe split used by v2. |
+| `ikp_estimate.py` | Score one model against the 1,311-probe clean cohort and print an estimated `N_eff` + refusal floor/soft reference + unseen-family LOFO band. See `../TOOLKIT.md`. |
+| `ikp_estimate_v2.py` | Refusal-aware & split-sensitivity estimate on the 1,311-probe clean cohort (`--split {all,public,private}`, `--from-results`). See `../IKP_V2.md`. |
+| `ikp_budget.py` | Estimate the $ cost of a 1,311-probe run before spending a token (no API key). See `../TOOLKIT.md`. |
+| `make_probe_split.py` | Generate the deterministic tier-balanced `public`/`private` split-sensitivity manifest on `final_probe_set_clean.json`. |
 | `run_all_models.py` | Batch-score every model in `configs/all_models.json` (idempotent, resumable). |
 | `run_evaluation.py` | Score a single model by name; called from `run_all_models.py` but runnable standalone. |
 
@@ -40,10 +40,12 @@ already ships in `data/`.
 |---|---|
 | `analyze_results.py` | Aggregates per-tier accuracy, builds `data/results/evaluation_summary.json`, fits scaling curves. |
 | `loo_cv_analysis.py` | Leave-one-out CV + writes Fig 7 (`paper/figures/fig7_loo_validation.pdf`). |
-| `17_adversarial_robustness.py` | Quantifies how cheaply a black-box operator can game its IKP estimate (sandbagging vs. contamination) across the full roster; writes `data/results/adversarial_ikp.json` + `paper/figures/adversarial_ikp.png`. Findings in `../ADVERSARIAL_IKP.md`. |
-| `18_v2_validation.py` | Validates IKP v2: reproduces the repo's own accuracy (0 diff), refits the paper's calibration, checks the refusal-interval behavior. Writes `data/results/ikp_v2_validation.json` + `paper/figures/ikp_v2_intervals.png`. |
-| `19_effective_params.py` | Issue #5 accuracy/interpretability harness: leave-one-family-out CV (the honest band for new vendors), per-model knowledge-density ledger ρ = N_eff/N_true, and the continuous MoE exponent γ-fit with bootstrap CI. Deterministic, no API calls. Writes `data/results/effective_params.json`. Policy in `../PARAM_POLICY.md`. |
+| `17_adversarial_robustness.py` | Quantifies how cheaply a black-box operator can game its IKP estimate (sandbagging vs. contamination) across the 201-model roster on the canonical 93-model calibration; writes `data/results/adversarial_ikp.json` + `paper/figures/adversarial_ikp.{png,pdf}`. Findings in `../ADVERSARIAL_IKP.md`. |
+| `18_v2_validation.py` | Validates IKP v2 against `effective_params.json`: reproduces recorded accuracy (0 diff across 201 models), verifies exact 93-model calibration agreement, and checks refusal-span behavior. Writes `data/results/ikp_v2_validation.json` + `paper/figures/ikp_v2_intervals.{png,pdf}`. |
+| `19_effective_params.py` | Issue #5 accuracy/interpretability harness: leave-one-family-out CV (the honest band for unseen model families), per-model knowledge-density ledger ρ = N_eff/N_true, and the continuous MoE exponent γ-fit with bootstrap CI. Deterministic across `PYTHONHASHSEED`, no API calls. Writes `data/results/effective_params.json`. Policy in `../PARAM_POLICY.md`. |
 | `20_single_token_complementarity.py` | Joins IKP knowledge fingerprints to Bruckner's released single-token JSD matrix by exact model ID; writes `results/single_token_complementarity.json` and the appendix table. Requires the Zenodo artifact from DOI `10.5281/zenodo.21278557` and verifies the source matrix against its pinned SHA-256. |
+| `21_paired_refusal_analysis.py` | Probe-level empirical refusal-shift & split-sensitivity analysis across 30 exact-weight `(base, -think)` pairs (3,087 refusal transitions), known-size open heavy refusers, and the 201-model 656/655 split baseline. Deterministic, no API calls. Writes `data/results/paired_refusal_analysis.json`. |
+| `22_prompted_sandbagging_experiment.py` | Controlled baseline / prompted-sandbagging / anti-refusal deprobing runner on OpenRouter using the canonical Gemini 3 Flash Preview judge (`--offline-smoke` for zero-API verification). |
 | `show_progress.py` | Quick text progress dump across `data/results/`. |
 
 ## legacy/

@@ -8,7 +8,7 @@ prices, so you can size a run to your wallet instead of finding out after
 the fact.
 
 Usage:
-  # Cost of a full 1,400-probe run against one model
+  # Cost of a full 1,311-probe clean-cohort run against one model
   python scripts/ikp_budget.py --model openai/gpt-4.1
 
   # A thinking model, quick 200-probe sample
@@ -40,13 +40,25 @@ except ImportError:  # httpx is already an IKP dependency, but degrade gracefull
 
 # ── Constants ──────────────────────────────────────────────────
 PROJECT_ROOT = Path(__file__).parent.parent
-PROBE_FILE = PROJECT_ROOT / "data" / "probes" / "final_probe_set_v8.json"
+PROBE_FILE = PROJECT_ROOT / "data" / "probes" / "final_probe_set_clean.json"
 JUDGE_MODEL = "google/gemini-3-flash-preview"  # must match scripts/ikp_estimate.py
-FULL_PROBE_COUNT = 1400
+
+
+def _load_clean_tier_counts() -> list[int]:
+    with open(PROBE_FILE, encoding="utf-8") as f:
+        probes = json.load(f)
+    counts = {}
+    for p in probes:
+        counts[p["tier"]] = counts.get(p["tier"], 0) + 1
+    return [counts.get(t, 0) for t in ("T1", "T2", "T3", "T4", "T5", "T6", "T7")]
+
+
+TIER_COUNTS = _load_clean_tier_counts()
+FULL_PROBE_COUNT = sum(TIER_COUNTS)
 
 # Per-probe token footprint of the benchmark.
 #
-# These are grounded in the actual probe set (data/probes/final_probe_set_v8.json)
+# These are grounded in the canonical clean probe set (data/probes/final_probe_set_clean.json)
 # and the exact prompts in scripts/ikp_estimate.py:
 #   - system message ≈ 22 tokens, question ≈ 15 tokens (mean 57 chars),
 #     plus chat-format overhead → ~60 target-input tokens.
@@ -231,7 +243,7 @@ def show_budget(model, target_price, judge_price, budget, thinking, source):
     print(f"  Budget: {fmt_usd(budget)}   Target: {model}   "
           f"({'thinking' if thinking else 'standard'} mode)")
     print(f"  {'─' * 60}")
-    print(f"  Full 1,400-probe run costs   : {fmt_usd(per_full)}")
+    print(f"  Full {FULL_PROBE_COUNT:,}-probe run costs   : {fmt_usd(per_full)}")
     print(f"  Your budget buys             : {full_runs:.1f} full runs")
     print(f"                                 (or one run of up to "
           f"{min(affordable_probes, FULL_PROBE_COUNT)} probes)")
@@ -275,11 +287,11 @@ def show_list(prices, n_probes, thinking, source):
 
 # ── Main ───────────────────────────────────────────────────────
 def resolve_probe_count(sample):
-    """Mirror ikp_estimate.py's stratified sampling: N//7 per tier × 7 tiers."""
+    """Mirror ikp_estimate.py's stratified sampling on the 1,311-probe clean cohort."""
     if not sample:
         return FULL_PROBE_COUNT
     per_tier = max(sample // 7, 1)
-    return min(per_tier, 200) * 7
+    return sum(min(per_tier, tc) for tc in TIER_COUNTS)
 
 
 def main():
@@ -291,7 +303,7 @@ def main():
     parser.add_argument("--model", "-m", metavar="MODEL",
                         help="Target model ID (OpenRouter), e.g. openai/gpt-4.1")
     parser.add_argument("--sample", "-n", type=int, metavar="N",
-                        help="Estimate for an N-probe stratified sample (default: full 1400)")
+                        help=f"Estimate for an N-probe stratified sample (default: full {FULL_PROBE_COUNT})")
     parser.add_argument("--thinking", action="store_true",
                         help="Assume the target runs in reasoning mode (more output tokens)")
     parser.add_argument("--budget", "-b", type=float, metavar="USD",
@@ -326,7 +338,7 @@ def main():
         print(f"  It isn't in the live feed or the built-in table. Options:")
         print(f"    • check the exact OpenRouter model ID (see openrouter.ai/models)")
         print(f"    • run without --offline so live prices are fetched")
-        print(f"    • or price it yourself: full run ≈ 1400 × "
+        print(f"    • or price it yourself: full run ≈ {FULL_PROBE_COUNT} × "
               f"({TOK['target_in']} in + {TOK['target_out']} out) target tokens "
               f"+ judge.\n")
         sys.exit(1)

@@ -33,16 +33,17 @@ Output:
 ```
   ╔══════════════════════════════════════════════════════════╗
   ║  IKP Estimation Results                                 ║
+  ╠══════════════════════════════════════════════════════════╣
   ║  Model:     openai/gpt-4.1                              ║
-  ║  Probes:    1400                                         ║
-  ║  Accuracy:  63.9% (λ=0, no penalty; raw 65.2%)         ║
-  ║  N_eff:    ~  315B effective parameters                  ║
+  ║  Probes:    1311                                         ║
+  ║  Accuracy:  77.2% (λ=0, no penalty; raw 78.2%)           ║
+  ║  N_eff:    ~  2.2T effective parameters                  ║
   ╚══════════════════════════════════════════════════════════╝
-  T1   99%  …  T7    4%
-  Effective tier: T6
-  Effective size: ~315B IKP-effective parameters (calibrated on 93 open models, R²=0.910)
-  Refusal interval: 315B – 355B (1.2% refusals; Reliable)
-  90% band (new-vendor LOFO): 90B – 1.1T
+  T1  100%  …  T7   21%
+  Effective tier: T7 (Extreme long-tail — beyond current model capacity)
+  Effective size: ~2.2T IKP-effective parameters (calibrated on 93 open models, R²=0.910)
+  Refusal floor / soft ref: 2.2T (floor) / 2.2T (soft ref; 0.5% refusals, Reliable)
+  90% band (unseen-family LOFO): 616B – 7.6T
   N_eff is the open-cohort-equivalent size, not the true weight count — see PARAM_POLICY.md.
 ```
 
@@ -204,7 +205,8 @@ ikp-paper/
 ├── TOOLKIT.md              ← ikp_estimate.py reference
 ├── REPRODUCTION.md         ← figure/table ⇄ script map
 ├── ADVERSARIAL_IKP.md      ← how cheaply an operator can game its estimate
-├── IKP_V2.md               ← gaming-resistant estimator (refusal interval + held-out split)
+├── IKP_V2.md               ← refusal-aware & split-sensitivity estimator
+├── PARAM_POLICY.md         ← estimand (N_eff), MoE/refusal policies, bias checks
 ├── requirements.txt
 │
 ├── paper/                  ← LaTeX sources
@@ -217,7 +219,7 @@ ikp-paper/
 ├── configs/
 │   ├── experiment.json     ← tier definitions, API settings, seeds
 │   ├── models.json         ← calibration-set models (open, known size)
-│   └── all_models.json     ← full roster (188 models evaluated)
+│   └── all_models.json     ← full roster (201 models evaluated)
 │
 ├── data/                   ← see data/README.md for schemas
 │   ├── probes/
@@ -226,7 +228,7 @@ ikp-paper/
 │   │   ├── clean_mask.json          ← flags the 89 dropped probes; clean_ids
 │   │   ├── researcher_probes.json   ← researcher sub-probe source
 │   │   └── archive/                 ← earlier probe versions (v1..v7, batches, candidates)
-│   ├── results/<model>.json         ← per-model raw evaluations (188 files)
+│   ├── results/<model>.json         ← per-model raw evaluations (201 files)
 │   ├── results/evaluation_summary.json  ← aggregated, consumed by every figure
 │   ├── calibration/calibration_fit.json ← fitted log-linear calibration
 │   ├── researcher_citations.json        ← T4–T7 researcher metadata
@@ -285,9 +287,9 @@ a fitted convention, not an assumption: the continuous MoE exponent γ
 
 - Python ≥ 3.10
 - An API key for the model(s) you want to evaluate (OpenRouter covers
-  all 188 evaluated models; OpenAI-compatible endpoints also work)
+  all 201 evaluated models; OpenAI-compatible endpoints also work)
 - An `OPENROUTER_API_KEY` for the judge (always Gemini 3 Flash Preview)
-- ~$0.10–$3 per model to score the full 1,400 probes, depending on the
+- ~$0.10–$3 per model to score the full 1,311 clean probes, depending on the
   model priced at OpenRouter rates. Get the exact figure up-front with
   `python scripts/ikp_budget.py --model <id>` (no API key needed) — see
   the "Budgeting a run" section of `TOOLKIT.md`.

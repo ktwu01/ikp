@@ -15,5 +15,19 @@ jobs:
           python-version: "3.11"
           cache: pip
       - run: pip install -r requirements.txt
-      - run: python scripts/19_effective_params.py
-      - run: python -m unittest discover -s tests -p 'test_*.py' -v
+      - name: Verify deterministic artifact generation and zero drift
+        run: |
+          PYTHONHASHSEED=1 python scripts/19_effective_params.py
+          PYTHONHASHSEED=42 python scripts/19_effective_params.py
+          python scripts/make_probe_split.py
+          python scripts/17_adversarial_robustness.py --no-figure
+          python scripts/18_v2_validation.py --no-figure
+          python scripts/21_paired_refusal_analysis.py
+          git diff --exit-code -- \
+            data/results/effective_params.json \
+            data/probes/split_manifest_v2.json \
+            data/results/adversarial_ikp.json \
+            data/results/ikp_v2_validation.json \
+            data/results/paired_refusal_analysis.json
+      - name: Run zero-API regression suite
+        run: python -m unittest discover -s tests -p 'test_*.py' -v
