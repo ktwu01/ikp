@@ -1,12 +1,12 @@
 # IKP Estimation Toolkit
 
 `scripts/ikp_estimate.py` is a self-contained CLI that scores a model
-against the 1,400-probe IKP benchmark and maps the result to an
-effective parameter-count estimate via the calibrated log-linear curve
-from the paper. It reads the probe set
-`data/probes/final_probe_set_v8.json` and the fitted calibration
-`data/results/calibration_refit_v2.json` (falling back to baked-in
-constants if the latter is absent).
+against the canonical 1,311-probe clean IKP benchmark and maps the result
+to an effective parameter-count estimate (`N_eff`) via the calibrated
+93-model log-linear curve from the paper. It reads
+`data/probes/final_probe_set_clean.json` and the canonical calibration
+artifact `data/results/effective_params.json` (failing with an explicit
+error rather than silently switching curves if that artifact is missing).
 
 ## Install
 
@@ -60,14 +60,14 @@ Example output:
   ║ IKP Budget Estimate                                      ║
   ╠══════════════════════════════════════════════════════════╣
   ║ Target:    openai/gpt-4.1                                ║
-  ║ Probes:    1400  (standard mode)                         ║
-  ║ Est. cost: $0.890 per run                                ║
+  ║ Probes:    1311  (standard mode)                         ║
+  ║ Est. cost: $0.834 per run                                ║
   ╚══════════════════════════════════════════════════════════╝
 
-  Breakdown (per run of 1400 probes):
-    Target model  (  2.00/  8.00 $/Mtok in/out) :     $0.616
-    Judge  (google/gemini-3-flash-preview)      :     $0.274
-    Total                                       :     $0.890
+  Breakdown (per run of 1311 probes):
+    Target model  (  2.00/  8.00 $/Mtok in/out) :     $0.577
+    Judge  (google/gemini-3-flash-preview)      :     $0.257
+    Total                                       :     $0.834
 ```
 
 Prices come live from OpenRouter's public `/models` endpoint; if that
@@ -134,14 +134,24 @@ With `--output out.json`:
   "api_base": "https://openrouter.ai/api/v1",
   "probes_used": 1311,
   "answer_keys": "calibrated",
-  "accuracy":      0.639,      // λ=0: correct / total, averaged per tier (no penalty)
-  "raw_accuracy":  0.639,      // overall correct / total
-  "estimated_params_B": 663.6,
-  "tier_accuracy": {"T1": 0.99, …, "T7": 0.04},
-  "tier_stats":    {"T1": {"correct":…, "total":…, "refusal":…, "wrong":…}, …},
-  "calibration": {"slope": 6.701, "intercept": -1.461,
-                   "n_models": 89, "r_squared": 0.907},
-  "results":       [ /* 1400 per-probe records */ ]
+  "accuracy": 0.7718,
+  "raw_accuracy": 0.7818,
+  "estimated_params_B": 2163.8,
+  "n_eff_B": 2163.8,
+  "n_eff_band90_B": [615.6, 7605.7],
+  "refusal": {
+    "refusal_rate": 0.0046,
+    "confidence": "Reliable",
+    "accuracy_observed": 0.7718,
+    "accuracy_adjusted": 0.7733,
+    "n_eff_floor_B": 2163.8,
+    "n_eff_adjusted_B": 2209.4
+  },
+  "tier_accuracy": {"T1": 1.0, "…": "…", "T7": 0.2093},
+  "tier_stats": {"T1": {"correct": 200, "total": 200, "refusal": 0, "wrong": 0}, "…": "…"},
+  "calibration": {"slope": 6.2979, "intercept": -1.5257,
+                  "n_models": 93, "r_squared": 0.9105},
+  "results": [ /* 1,311 per-probe records */ ]
 }
 ```
 
@@ -170,16 +180,17 @@ Per-probe record:
 3. For each tier, `tier_score = correct / total` (λ=0; not floored, since
    scores are ≥ 0 by construction).
 4. `accuracy = mean(tier_score)` across all seven tiers.
-5. `log10(params_B) = 6.701 · accuracy − 1.461` (i.e. the inverse of the
-   fitted `accuracy = 0.14922 · log10(params_B) + 0.21805`).
+5. `log10(N_eff_B) = 6.2979 · accuracy − 1.5257` (the inverse of the
+   canonical 93-model fit `accuracy = 0.15878 · log10(params_B) + 0.24226`).
 
-The tool loads these constants at runtime from the fitted artifact
-`data/results/calibration_refit_v2.json` (λ=0 row) — the single source of
-truth shared by the estimator and every analysis script — falling back to
-the values above if the file is absent. That artifact is the OLS fit on the
-89-model open-weight calibration set (135M–1.6T, R² = 0.907, no-penalty
-λ=0, LOO median fold error ≈1.6×). Regenerate it with
-`scripts/calibration_refit_v2.py` (or `scripts/loo_cv_analysis.py`) when new
+The tool loads these constants at runtime from the canonical artifact
+`data/results/effective_params.json` — the single source of truth shared by
+`ikp_estimate.py`, `ikp_estimate_v2.py`, and the analysis scripts — failing
+with a clear error if that file cannot be read rather than silently
+falling back to an older curve. That artifact is the OLS fit on the
+93-model open-weight calibration cohort (135M–1.6T, R² = 0.910, no-penalty
+λ=0, LOO median fold error 1.48×, unseen-family LOFO median 1.56× and 90%
+band 3.51×). Regenerate it with `scripts/19_effective_params.py` when new
 open-weight models are added.
 
 ## Scope and known limitations
@@ -198,7 +209,7 @@ open-weight models are added.
   the gap.
 - **Tiny probe samples.** `--sample` < 100 has visibly wider
   prediction intervals. The curve is meant to be read at the full
-  1,400 probe budget.
+  1,311-probe clean budget.
 - **Thinking flag.** Passing `--thinking` to a non-reasoning model is a
   no-op on most providers, but some 400 error out. If in doubt,
   run once without.

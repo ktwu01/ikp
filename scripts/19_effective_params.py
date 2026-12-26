@@ -9,9 +9,9 @@ turn the "is the estimate accurate?" question into measured quantities:
   1. LOFO-CV (leave-one-FAMILY-out). LOO leaks family information: when
      qwen3-8b is held out, five other qwen models still anchor the fit. LOFO
      holds each of the 31 model families out whole, which is the honest
-     uncertainty for a *new vendor* — exactly the closed-model setting. The
-     per-family bias table quantifies the "systematic bias across
-     architectures" concern in issue #5.
+     uncertainty for an *unseen model family* — the closed-model setting when
+     no family sibling is in the open cohort. The per-family bias table
+     quantifies the "systematic bias across architectures" concern in issue #5.
 
   2. Density ledger. Defines the estimand explicitly:
         N_eff ≡ 10^((A − β)/α)   (IKP-effective parameters: the size of a
@@ -63,9 +63,12 @@ PERMUTATION_SEED = 5005
 
 def load_cohort():
     """Open models with known size, minus exclusions → list of dicts."""
-    cfg = json.load(open(CONFIGS_FILE))["models"]
+    with open(CONFIGS_FILE, encoding="utf-8") as f:
+        cfg = json.load(f)["models"]
+    with open(SUMMARY_FILE, encoding="utf-8") as f:
+        summary = json.load(f)
     rows = []
-    for m in json.load(open(SUMMARY_FILE)):
+    for m in summary:
         c = cfg.get(m["model"], {})
         p = m.get("params_B") or c.get("params_B")
         if (c.get("type") == "open" and p and p > 0
@@ -147,9 +150,9 @@ def cross_validation(rows):
         print(f"    {name:<18}: median {s['median_fold']:.2f}×  "
               f"90% PI {s['pi90_fold']:.2f}×  "
               f"within 2× {s['within_2x']:.0%}  within 3× {s['within_3x']:.0%}")
-    print("    LOFO is the honest band for a NEW vendor (the closed-model "
-          "setting);\n    LOO leaks family information and is mildly "
-          "optimistic.")
+    print("    LOFO is the honest band for an UNSEEN model family (the "
+          "closed-model setting);\n    LOO leaks family information and is "
+          "mildly optimistic.")
     worst = sorted(fam_bias.items(),
                    key=lambda kv: -abs(math.log10(kv[1]["gm_signed_fold"])))
     print("\n    Per-family LOFO bias (geometric-mean predicted/true; "
@@ -186,15 +189,16 @@ def density_ledger(rows, slope, intercept):
     grand = lg.mean()
     ss_tot = float(((lg - grand) ** 2).sum())
 
-    def between_ss(labels):
-        total = 0.0
-        for fam in set(labels):
-            v = lg[np.array([f == fam for f in labels])]
-            total += len(v) * (v.mean() - grand) ** 2
-        return total
+    unique_fams, inv = np.unique(fams, return_inverse=True)
+    counts = np.bincount(inv)
 
-    ss_between = between_ss(fams)
-    k, n = len(set(fams)), len(fams)
+    def between_ss_indexed(group_idx):
+        sums = np.bincount(group_idx, weights=lg, minlength=len(unique_fams))
+        means = sums / counts
+        return float(np.sum(counts * (means - grand) ** 2))
+
+    ss_between = between_ss_indexed(inv)
+    k, n = len(unique_fams), len(fams)
     ss_within = ss_tot - ss_between
     ms_within = ss_within / (n - k)
     eta_squared = ss_between / ss_tot
@@ -202,9 +206,8 @@ def density_ledger(rows, slope, intercept):
                         / (ss_tot + ms_within))
 
     rng = np.random.default_rng(PERMUTATION_SEED)
-    labels = np.array(fams)
     permuted_ge = sum(
-        between_ss(rng.permutation(labels)) >= ss_between
+        between_ss_indexed(rng.permutation(inv)) >= ss_between
         for _ in range(PERMUTATION_B)
     )
     permutation_p = (permuted_ge + 1) / (PERMUTATION_B + 1)

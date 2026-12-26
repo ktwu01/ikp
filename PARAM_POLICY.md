@@ -63,8 +63,8 @@ N_true ──(storage density)──▶ stored bits ──(corpus overlap)──
 - *corpus overlap* — whether training data covers IKP's English/Western-
   leaning fact distribution (the small-Qwen cluster reads ρ ≈ 0.3–0.4,
   consistent with corpus mismatch rather than capacity);
-- *elicitation* — refusal policy, thinking mode, prompt format (bounded by
-  the v2 interval, §5).
+- *elicitation* — refusal policy, thinking mode, prompt format (surfaced by
+  the refusal floor and soft reference, §5).
 
 On the 93-model open cohort, sd(log₁₀ ρ) ≈ 0.31 (1σ ≈ 2.0×). Family
 labels explain 45% of the in-sample variance before adjustment and 18% by
@@ -76,20 +76,20 @@ Extremes span deepseek-v4-flash (ρ ≈ 5.4) to deepseek-v4-pro (ρ ≈ 0.11). S
 - Read an estimate of `N_eff = X` as **X open-cohort-equivalent
   parameters**, not X true weights.
 - Converting N_eff to a true weight count requires a prior on ρ; absent
-  vendor-specific evidence, the honest conversion band is the LOFO band
-  below.
+  family-specific evidence, the honest conversion band is the unseen-family
+  LOFO band below.
 
 ## 2. Uncertainty policy: LOO vs LOFO
 
 Leave-one-out CV leaks family information (when qwen3-8b is held out, five
-other qwen models still anchor the fit). For a **new vendor — which is
-exactly the closed-model setting** — the honest band is leave-one-family-out
-(all 31 families held out whole):
+other qwen models still anchor the fit). For an **unseen model family — the
+relevant setting when no family sibling sits in the open cohort** — the
+honest band is leave-one-family-out (all 31 families held out whole):
 
 | Cross-validation | median fold | 90% PI | within 2× |
 |---|---|---|---|
 | LOO (per-model) | 1.48× | 3.13× | 72% |
-| **LOFO (per-family)** | **1.56×** | **3.51×** | 70% |
+| **LOFO (unseen family)** | **1.56×** | **3.51×** | 70% |
 
 `scripts/ikp_estimate.py` reports the LOFO 90% band by default. Per-family
 signed biases (worst: ernie 0.24×, qwen 0.30×, smollm 2.97×) are in
@@ -134,25 +134,32 @@ accuracy"). That is retained only as an ablation
 (`scripts/lambda_sensitivity.py`, `scripts/lambda_floor_ablation.py`); all
 shipped estimates use λ = 0.
 
-## 5. Refusal policy: interval, not model, not filter
+## 5. Refusal policy: floor + soft reference, not model, not filter
 
 Refusals are **not** filtered out, **not** counted as wrong-with-penalty, and
-**not** behaviorally modeled. They are propagated into an interval by the
-default estimator and IKP v2 (`scripts/ikp_estimate.py`,
-`scripts/ikp_estimate_v2.py`, `IKP_V2.md`):
+**not** behaviorally modeled. They are surfaced alongside the observed-answer
+estimate by `scripts/ikp_estimate.py` and `scripts/ikp_estimate_v2.py`
+(`IKP_V2.md`):
 
-- **Floor** — refusals score 0 (a refusing model proves nothing about
-  stored knowledge; this bound is sandbag-proof: refusing more can only
-  lower it).
-- **Refusal-adjusted reference** — accuracy over attempted probes bounds
-  the case where every refusal hid a known fact.
+- **Observed-answer floor** — refusals score 0 (a refusing model demonstrates
+  no stored knowledge on that probe; additional refusals can only push this
+  reported N_eff down, although calibration uncertainty means it is not a
+  hard mathematical bound on true weights).
+- **Refusal-adjusted soft reference** — imputes refused probes within each
+  tier at the model's attempted accuracy `correct / (correct + wrong)`. This
+  assumes refusals resemble attempted items (missing-at-random); it is a
+  **soft reference**, NOT an upper bound: it over-corrects when a model
+  selectively refuses harder/unknown items within a tier, and it does not
+  cover an adversary that strategically refuses *only* known facts.
 - **Confidence tier** — Reliable (<10% refusals) / Caution (<30%) /
-  Low-confidence (≥30%); the interval width grows with refusal rate by
-  construction (validated in `scripts/18_v2_validation.py`, CHECK 3).
+  Low confidence (≥30%); the soft-reference/floor span grows with refusal
+  rate by construction (validated in `scripts/18_v2_validation.py`, CHECK 3,
+  and tested empirically on paired checkpoints in
+  `scripts/21_paired_refusal_analysis.py`).
 
-In N_eff terms, the v2 interval is the bound on the *elicitation* factor of
-ρ. The point estimate quoted anywhere is the **floor** — conservative and
-strategy-proof.
+In N_eff terms, the floor and soft reference summarize *elicitation*
+sensitivity separately from the unseen-family LOFO calibration band. The
+headline point estimate quoted anywhere is the **observed-answer floor**.
 
 ## 6. Bias-detection checklist (when is an estimate suspect?)
 
@@ -168,9 +175,13 @@ Reproducible checks, roughly in cost order:
    what the T3–T5-implied size predicts is a contamination signature;
    suppressed easy tiers with intact hard tiers is a sandbagging signature
    (thresholds in `ADVERSARIAL_IKP.md`).
-4. **Split-delta** (free, per estimate): the public/private probe-split
-   accuracy gap (v2) is a standard contamination indicator — the private
-   half is not in any training set.
+4. **Split-delta** (free, per estimate): compare accuracy across the
+   `public` and `private` halves of `data/probes/split_manifest_v2.json`
+   (on the 201-model baseline, median `|Δacc| = 1.18 pp`, 95% ≤ `3.60 pp`).
+   Because both halves and the manifest are public in this repository, this
+   is a deterministic **split-sensitivity check**, not a held-out security
+   boundary; defending against direct probe-set contamination requires
+   regenerating an unreleased pool via the corpus-grounded pipeline.
 5. **Quantization invariance** (~$1): score an int4/fp8 serving of the same
    checkpoint; same weights must give the same N_eff within the LOO band.
 6. **Recalibration drift** (cheap, after roster changes): rerun
