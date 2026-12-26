@@ -364,6 +364,20 @@ def split_sensitivity_experiment(summary: list, clean_ids: set[str],
     }
 
 
+def _canon(obj):
+    if isinstance(obj, bool) or obj is None:
+        return obj
+    if isinstance(obj, float):
+        if obj == 0.0:
+            return 0.0
+        return round(obj, 12) if abs(obj) < 1.0 else float(f"{obj:.12g}")
+    if isinstance(obj, dict):
+        return {k: _canon(v) for k, v in obj.items()}
+    if isinstance(obj, (list, tuple)):
+        return [_canon(v) for v in obj]
+    return obj
+
+
 def main():
     slope, intercept = load_canonical_curve()
     with open(SUMMARY_FILE, encoding="utf-8") as f:
@@ -382,7 +396,7 @@ def main():
     exp2 = open_heavy_refusers_experiment(summary, cfg, slope, intercept)
     exp3 = split_sensitivity_experiment(summary, clean_ids, assignment, slope, intercept)
 
-    OUT_JSON.write_text(json.dumps({
+    OUT_JSON.write_text(json.dumps(_canon({
         "calibration": {
             "lambda": 0.0,
             "slope": slope,
@@ -393,7 +407,7 @@ def main():
         "paired_base_think_refusal": exp1,
         "open_heavy_refusers": exp2,
         "split_sensitivity_baseline": exp3,
-    }, indent=2))
+    }), indent=2) + "\n")
     print(f"  Machine-readable results → {OUT_JSON.relative_to(PROJECT_ROOT)}\n")
 
 

@@ -263,6 +263,20 @@ def make_figure(rows):
     print(f"  Figure → {OUT_FIG.relative_to(PROJECT_ROOT)}")
 
 
+def _canon(obj):
+    if isinstance(obj, bool) or obj is None:
+        return obj
+    if isinstance(obj, float):
+        if obj == 0.0:
+            return 0.0
+        return round(obj, 12) if abs(obj) < 1.0 else float(f"{obj:.12g}")
+    if isinstance(obj, dict):
+        return {k: _canon(v) for k, v in obj.items()}
+    if isinstance(obj, (list, tuple)):
+        return [_canon(v) for v in obj]
+    return obj
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__,
                                  formatter_class=argparse.RawDescriptionHelpFormatter)
@@ -278,10 +292,10 @@ def main():
     rows = [a for a in (analyze(m, slope, intercept) for m in summary) if a]
 
     # Persist the full analysis for every model.
-    OUT_JSON.write_text(json.dumps(
+    OUT_JSON.write_text(json.dumps(_canon(
         {"calibration": {"lambda": 0.0, "slope": slope, "intercept": intercept,
                          "source": "data/results/effective_params.json"},
-         "n_models": len(rows), "models": rows}, indent=2))
+         "n_models": len(rows), "models": rows}), indent=2) + "\n")
 
     if args.models:
         want = set(args.models)

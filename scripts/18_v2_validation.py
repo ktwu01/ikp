@@ -243,6 +243,20 @@ def make_figure(models, slope, intercept):
     print(f"  Figure → {OUT_FIG.relative_to(PROJECT_ROOT)}")
 
 
+def _canon(obj):
+    if isinstance(obj, bool) or obj is None:
+        return obj
+    if isinstance(obj, float):
+        if obj == 0.0:
+            return 0.0
+        return round(obj, 12) if abs(obj) < 1.0 else float(f"{obj:.12g}")
+    if isinstance(obj, dict):
+        return {k: _canon(v) for k, v in obj.items()}
+    if isinstance(obj, (list, tuple)):
+        return [_canon(v) for v in obj]
+    return obj
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__,
                                  formatter_class=argparse.RawDescriptionHelpFormatter)
@@ -259,13 +273,13 @@ def main():
     c2 = check2_calibration(models, calib_meta)
     c3 = check3_intervals(models, slope, intercept)
 
-    OUT_JSON.write_text(json.dumps({
+    OUT_JSON.write_text(json.dumps(_canon({
         "calibration": {"lambda": 0.0, "slope": slope, "intercept": intercept,
                         "source": "data/results/effective_params.json"},
         "check1_max_accuracy_diff": c1,
         "check2_calibration": c2,
         "check3_intervals": c3,
-    }, indent=2))
+    }), indent=2) + "\n")
     print(f"  Machine-readable results → {OUT_JSON.relative_to(PROJECT_ROOT)}")
     if not args.no_figure:
         make_figure(models, slope, intercept)

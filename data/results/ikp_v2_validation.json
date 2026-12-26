@@ -1,21 +1,21 @@
 {
   "calibration": {
     "lambda": 0.0,
-    "slope": 0.1587838397180115,
-    "intercept": 0.24225587514729163,
+    "slope": 0.158783839718,
+    "intercept": 0.242255875147,
     "source": "data/results/effective_params.json"
   },
   "check1_max_accuracy_diff": 0.0,
   "check2_calibration": {
     "n": 93,
-    "refit_slope": 0.15878383971801152,
-    "refit_intercept": 0.2422558751472917,
-    "refit_r2": 0.9104703503493746,
-    "repo_slope": 0.1587838397180115,
-    "repo_intercept": 0.24225587514729163,
-    "median_fold": 1.4656515544620428,
-    "within_2x": 0.7419354838709677,
-    "within_3x": 0.8817204301075269
+    "refit_slope": 0.158783839718,
+    "refit_intercept": 0.242255875147,
+    "refit_r2": 0.910470350349,
+    "repo_slope": 0.158783839718,
+    "repo_intercept": 0.242255875147,
+    "median_fold": 1.46565155446,
+    "within_2x": 0.741935483871,
+    "within_3x": 0.881720430108
   },
   "check3_intervals": {
     "tiers": {
@@ -23,7 +23,7 @@
       "Caution": 95,
       "Low confidence": 44
     },
-    "median_width_low_refusal": 1.3235499893063682,
-    "median_width_high_refusal": 5.282805220002791
+    "median_width_low_refusal": 1.32354998931,
+    "median_width_high_refusal": 5.28280522
   }
 }

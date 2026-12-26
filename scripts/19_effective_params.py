@@ -301,6 +301,21 @@ def moe_gamma(rows):
             "comparisons": comparisons}
 
 
+def _canon(obj):
+    """Canonicalize floats to 12 digits so JSON artifacts are bit-identical across ARM64/x86_64 libm."""
+    if isinstance(obj, bool) or obj is None:
+        return obj
+    if isinstance(obj, float):
+        if obj == 0.0:
+            return 0.0
+        return round(obj, 12) if abs(obj) < 1.0 else float(f"{obj:.12g}")
+    if isinstance(obj, dict):
+        return {k: _canon(v) for k, v in obj.items()}
+    if isinstance(obj, (list, tuple)):
+        return [_canon(v) for v in obj]
+    return obj
+
+
 def main():
     rows = load_cohort()
     logN = np.array([math.log10(r["params_B"]) for r in rows])
@@ -317,7 +332,7 @@ def main():
     dl = density_ledger(rows, slope, intercept)
     mg = moe_gamma(rows)
 
-    OUT_JSON.write_text(json.dumps({
+    OUT_JSON.write_text(json.dumps(_canon({
         "estimand": "N_eff = 10^((A - intercept)/slope), IKP-effective "
                     "parameters (open-cohort-equivalent size); "
                     "rho = N_eff/N_true (knowledge density)",
@@ -329,7 +344,7 @@ def main():
         "cross_validation": cv,
         "density": dl,
         "moe_gamma": mg,
-    }, indent=2))
+    }), indent=2) + "\n")
     print(f"  Machine-readable results → {OUT_JSON.relative_to(PROJECT_ROOT)}\n")
 
 
